@@ -31,22 +31,23 @@ function noteChange() {
   if (!b || !b.dirty) localStorage.setItem(BACKUP, JSON.stringify({ made: false, ...(b || { from: today() }), dirty: true }));
 }
 const backupLate = () => { const b = backupInfo(), n = b && b.dirty ? diffDays(b.from, today()) : 0; return n >= BACKUP_DAYS ? n : 0; };
-// 変更は全部ここを通す。知らせを出すときは「元に戻す」も付ける
-function change(fn, msg) {
-  const before = JSON.stringify(S);
+// 変える前の記録。画面には何も出さず、「設定・控え」から1つずつ戻せる
+const past = [];
+function remember(msg) { past.push({ msg, before: JSON.stringify(S) }); if (past.length > 20) past.shift(); }
+function change(fn, msg = 'チェックや入力の変更') {
+  remember(msg);
   fn();
-  const ok = save();
+  save();
   render();
-  if (ok && msg) toast(msg, () => { S = JSON.parse(before); save(); render(); });
 }
 let toastTimer;
-function toast(msg, undo, label = '元に戻す') {
+// うまくいかなかったときだけ使う。できたことは知らせない
+function toast(msg) {
   const t = $('#toast');
-  t.innerHTML = `<span>${esc(msg)}</span>${undo ? `<button>${label}</button>` : ''}`;
-  if (undo) $('button', t).onclick = () => { t.className = ''; undo(); };
+  t.textContent = msg;
   t.className = 'on';
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.className = '', undo ? 7000 : 4000);
+  toastTimer = setTimeout(() => t.className = '', 4000);
 }
 
 /* ---------- 写真(大きいので別に保存) ---------- */
@@ -111,8 +112,9 @@ let leaveDialog = () => $('#dlg').close();
   d.addEventListener('cancel', e => { e.preventDefault(); leaveDialog(); });
 }
 // fields: [{k, label, type, req, options, hint, show}]
-function openForm(form0) {
-  const { title, fields, value = {}, onSave, onDelete, saveLabel = '保存する' } = form0;
+const drafts = {}; // 窓の外を押して閉じた書きかけ。同じ窓をもう一度開くと続きから書ける
+function openForm({ title, fields, value: given = {}, onSave, onDelete, saveLabel = '保存する' }) {
+  const key = title + '|' + (given.id || ''), value = { ...given, ...drafts[key] };
   const d = $('#dlg');
   const input = f => {
     const v = value[f.k] ?? '';
@@ -141,21 +143,20 @@ function openForm(form0) {
   };
   form.oninput = sync; sync();
   const start = JSON.stringify(read());
-  // 書きかけを間違って閉じても戻れるようにする
   leaveDialog = () => {
     const v = read();
     d.close();
-    if (JSON.stringify(v) !== start) toast('入力をやめました', () => openForm({ ...form0, value: { ...value, ...v } }), '書きかけに戻る');
+    if (JSON.stringify(v) !== start) drafts[key] = v;
   };
   form.onsubmit = e => {
     e.preventDefault();
     const v = read();
     const blank = fields.find(f => f.req && (!f.show || f.show(v)) && v[f.k] === '');
     if (blank) { form.elements[blank.k].value = ''; form.reportValidity(); return; }
-    d.close(); onSave(v);
+    d.close(); delete drafts[key]; onSave(v);
   };
-  $('[data-x]', form).onclick = () => leaveDialog();
-  if (onDelete) $('[data-del]', form).onclick = () => { d.close(); onDelete(); };
+  $('[data-x]', form).onclick = () => { d.close(); delete drafts[key]; };
+  if (onDelete) $('[data-del]', form).onclick = () => { d.close(); delete drafts[key]; onDelete(); };
   d.showModal();
   const first = $('input:not([type=checkbox]),select,textarea', form);
   if (!onDelete && first) first.focus(); else $('[data-x]', form).focus();
@@ -163,17 +164,19 @@ function openForm(form0) {
 
 // 足す・直す・消すが同じ形のものは、項目の表だけで済ませる
 const SIZES = [['', '選ばない'], ...['60', '80', '100', '120'].map(n => [n, n + 'サイズ'])];
+const WHEN = { pack: '荷造りに使う', movein: '入居の日までに要る', later: '住んでから考える' };
+const DEST = { think: '迷い中', take: '持っていく', sell: '売る', trash: '捨てる' };
 const FORMS = {
   events: { name: '予定', fields: [
     { k: 'title', label: '予定の名前', req: 1 }, { k: 'date', label: '日付', type: 'date', req: 1 },
     { k: 'time', label: '時刻(なくてもよい)', type: 'time' }, { k: 'note', label: 'メモ', type: 'area' }] },
   items: { name: '荷物', fields: [
     { k: 'name', label: '荷物の名前', req: 1 }, { k: 'size', label: '大きさ', hint: '例:幅80 × 奥行30 × 高さ180cm' }, { k: 'note', label: 'メモ' },
-    { k: 'dest', label: 'どうするか', type: 'select', options: [['think', '迷い中'], ['take', '持っていく'], ['sell', '売る'], ['trash', '捨てる']] },
+    { k: 'dest', label: 'どうするか', type: 'select', options: Object.entries(DEST) },
     { k: 'bulky', label: '粗大ごみで出す', type: 'check', show: v => v.dest === 'trash' }] },
   buys: { name: '買う物', fields: [
     { k: 'name', label: '買う物の名前', req: 1 }, { k: 'price', label: 'だいたいの値段(円)', type: 'number' }, { k: 'note', label: 'メモ', hint: '寸法や色など' },
-    { k: 'when', label: 'いつ要るか', type: 'select', options: [['pack', '荷造りに使う'], ['movein', '入居の日までに要る'], ['later', '住んでから考える']] }] },
+    { k: 'when', label: 'いつ要るか', type: 'select', options: Object.entries(WHEN) }] },
   boxes: { name: '箱', fields: [
     { k: 'no', label: '箱の番号', type: 'number' }, { k: 'content', label: '中身' }, { k: 'size', label: '段ボールの大きさ', type: 'select', options: SIZES }, { k: 'room', label: '置く場所', hint: '例:台所' },
     { k: 'first', label: '着いたらすぐ開ける', type: 'check' }] },
@@ -190,17 +193,17 @@ const FORMS = {
 };
 const nextBox = () => Math.max(0, ...S.boxes.map(b => b.no)) + 1;
 const labelOf = (list, x) => x.title || x.name || x.content || (list === 'boxes' ? `箱${x.no ?? ''}` : '');
-const NEW = { items: () => ({ dest: ui.dest === 'all' ? 'think' : ui.dest }), rooms: () => ({ photos: [], seen: [] }), buys: () => ({ when: 'movein', done: false }), memos: () => ({ color: 'y' }) };
+const NEW = { items: () => ({ dest: ui.dest === 'all' ? 'think' : ui.dest }), rooms: () => ({ photos: [], seen: S.rooms.length ? [] : [...S.seen] }), buys: () => ({ when: 'movein', done: false }), memos: () => ({ color: 'y' }) };
 const find = (list, id) => S[list].find(x => x.id === id);
 const drop = (list, id) => { S[list] = S[list].filter(x => x.id !== id); };
 function remove(list, id) { const name = labelOf(list, find(list, id)); change(() => drop(list, id), `「${name}」を消しました`); }
 function edit(list, id, preset) {
   const f = FORMS[list];
   const value = id ? find(list, id) : { ...(NEW[list] ? NEW[list]() : {}), ...preset };
-  const fix = v => { if (list === 'rooms' && v.chosen) S.rooms.forEach(r => r.chosen = false); };
+  const fix = v => { if (list !== 'rooms' || !v.chosen || value.chosen) return; S.rooms.forEach(r => { r.chosen = false; }); if (id) S.rooms.sort((a, b) => (b.id === id) - (a.id === id)); };
   openForm({
     title: id ? f.name + 'を直す' : f.name + 'を足す', fields: f.fields, value,
-    onSave: v => change(() => { fix(v); id ? Object.assign(find(list, id), v) : S[list].push({ ...value, ...v, id: uid() }); }, id ? '直しました' : `「${labelOf(list, v)}」を足しました`),
+    onSave: v => change(() => { fix(v); id ? Object.assign(find(list, id), v) : S[list].push({ ...value, ...v, id: uid() }); if (list === 'rooms') S.seen = []; }, id ? '直しました' : `「${labelOf(list, v)}」を足しました`),
     onDelete: id && (() => remove(list, id)),
   });
 }
@@ -258,13 +261,16 @@ function openTask(id) {
     <p class="s">書いた内容は自動で保存されます。</p></div>`;
   leaveDialog = () => d.close();
   showDue(t);
-  if (!d.open) d.showModal();
+  if (!d.open) { taskKept = false; d.showModal(); }
 }
 function showDue(t) {
   const p = $('#dlg [data-due]'), d = dueDate(t.due, S.dates);
   p.innerHTML = `<b>${dueText(t)}</b>${d ? `<br><small>${left(d)}${t.due.soft ? '・目安の日です' : ''}</small>` : ''}`;
 }
+let taskKept; // 窓を開いてから、変える前の記録を取ったか
+function keepTask() { if (!taskKept) { remember('やることの書き直し'); taskKept = true; } }
 function taskInput(e) {
+  keepTask();
   const t = find('tasks', $('#dlg [data-task]').dataset.task), { c, t: k } = e.dataset, v = e.value;
   if (c) t.contact[c] = v;
   else if (k === 'title') { if (v.trim()) t.title = v.trim(); }
@@ -279,7 +285,7 @@ function taskInput(e) {
 }
 
 /* ---------- 部品 ---------- */
-const ui = { stage: 'all', dest: 'think', month: null, showDone: false, draft: null, add: null, addVals: {}, q: '', room: null };
+const ui = { sort: false, stage: 'all', dest: 'think', month: null, draft: null, add: null, addVals: {}, q: '', room: null };
 const del = (list, id, name) => `<button class="x" data-act="del" data-list="${list}" data-id="${id}" aria-label="「${esc(name)}」を消す" title="消す">×</button>`;
 // 見出しの右端の + を押すと、その下に入力の枠が開く。鍵は「一覧|入れる先」
 const field = (k, label, more = '') => `<input name="${k}" placeholder="${label}" aria-label="${label}" ${more}>`;
@@ -312,14 +318,89 @@ function taskRow(t) {
 const seg = (items, cur) => `<div class="seg">${items.map(([h, t]) => `<a href="#${h}"${h === cur ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</div>`;
 const goodsSeg = c => seg([['goods', '仕分け'], ['buy', '買う物'], ['box', '箱']], c);
 const memoSeg = c => seg([['memo', 'メモ'], ['rooms', '内見'], ['cost', '費用']], c);
-const by = k => (a, b) => (a[k] > b[k]) - (a[k] < b[k]);
 const sortDue = list => {
   const key = t => dueDate(t.due, S.dates) || '9999';
   return [...list].sort((a, b) => key(a).localeCompare(key(b)));
 };
+// 印を付けたものは欄のいちばん下へ。あとに付けたものほど下
+const doneLast = (list, done = x => x.done) => [...list.filter(x => !done(x)), ...list.filter(done).sort((a, b) => (a.doneAt || 0) - (b.doneAt || 0))];
+const roomNow = () => find('rooms', ui.room) || S.rooms[S.rooms.length - 1];
+const seenNow = () => (roomNow() || S).seen;
+const foldName = (act, id, shut, title, n) => `<button class="fold" data-act="${act}" data-id="${id}" aria-expanded="${!shut}"><i>${shut ? '▶' : '▼'}</i>${title}<small class="n">${n}件</small></button>`;
 const buyTotal = () => S.buys.filter(b => !b.done).reduce((n, b) => n + (b.price || 0), 0);
 
 const HERO = `<svg viewBox="0 0 332 92" preserveAspectRatio="xMidYMax meet" aria-hidden="true"><path d="M-900 84h2200v8H-900z" fill="#b5d3c7"/><path d="M20 84V42l27-22 27 22v42z" fill="#fffaf0"/><path d="M12 47l35-30 35 30" fill="none" stroke="#a5532c" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M40 60h15v24H40z" fill="#2c7560"/><circle cx="51.500" cy="73" r="1.500" fill="#fff"/><path d="M134 60h26v24h-26z" fill="#d3a16a"/><path d="M144 60h6v10h-6z" fill="#f0d5ae"/><path d="M163 66h22v18h-22z" fill="#c48f56"/><path d="M171 66h5v8h-5z" fill="#f0d5ae"/><path d="M139 42h20v18h-20z" fill="#c48f56"/><path d="M146 42h5v8h-5z" fill="#f0d5ae"/><path d="M238 84V36h70v48z" fill="#fffaf0"/><path d="M232 29h82v9h-82z" fill="#2c7560"/><path d="M247 47h15v13h-15zM284 47h15v13h-15z" fill="#a9cfe0"/><path d="M265 62h16v22h-16z" fill="#a5532c"/></svg>`;
+
+const titleBar = t => `<div class="top"><h1>${t}</h1><button class="sortb" data-act="sort" aria-pressed="${ui.sort}">${ui.sort ? '並べ替えを終える' : '並べ替え'}</button></div>`;
+const stageChips = () => [['all', 'すべて'], ...stageOptions()].map(([k, v]) => `<button data-act="cat" data-id="${k}" aria-pressed="${ui.stage === k}">${esc(v)}</button>`).join('');
+
+/* ---------- 並べ替え ----------
+   画面ごとに [見出し, 一覧の名前, 並べるもの] を返す。印を付けたものは欄の一番下に固定なので入れない */
+const nameRows = (list, l) => l.map(x => [x.id, labelOf(list, x)]);
+const SORTS = {
+  tasks: () => ['やること', `<div class="chips">${stageChips()}</div>`, [
+    ui.stage === 'all' && ['項目の順番', 'stages', S.stages.map(g => [g.id, g.head])],
+    ...S.stages.filter(g => ui.stage === 'all' || ui.stage === g.id).map(g => [g.head, 'tasks', nameRows('tasks', S.tasks.filter(t => t.stage === g.id && t.status !== 'done'))])]],
+  goods: () => ['荷物', goodsSeg('goods'), Object.keys(DEST).map(k => [DEST[k], 'items', nameRows('items', S.items.filter(i => i.dest === k && !i.done))])],
+  buy: () => ['荷物', goodsSeg('buy'), [['欄の順番', 'groups', S.groups.map(g => [g.id, WHEN[g.id]])],
+    ...S.groups.map(g => [WHEN[g.id], 'buys', nameRows('buys', S.buys.filter(b => b.when === g.id && !b.done))])]],
+  box: () => ['荷物', goodsSeg('box'), [['箱の一覧', 'boxes', S.boxes.map(b => [b.id, `${b.no ?? '―'}番　${b.content || '中身はまだ'}`])]]],
+  memo: () => ['メモ', memoSeg('memo'), [['メモの順番', 'memos', nameRows('memos', S.memos)], ...S.memos.map(m => [m.title, 'lines|' + m.id, m.text ? m.text.split('\n').map((l, i) => [i, l]) : []])]],
+  rooms: () => ['メモ', memoSeg('rooms'), [['部屋の順番', 'rooms', nameRows('rooms', S.rooms)], ['内見で見る所', 'checks', nameRows('checks', S.checks.filter(c => !seenNow().includes(c.id)))]]],
+  cost: () => ['メモ', memoSeg('cost'), [['費用の一覧', 'costs', nameRows('costs', S.costs)]]],
+};
+function sortView(v) {
+  const [title, nav, groups] = SORTS[v](), l = groups.filter(g => g && g[2].length > 1);
+  return `${titleBar(title)}${nav}${l.length ? '<p class="s">右の ≡ を押したまま、上か下へ動かします。</p>' : '<p class="empty">ここには、並べ替えるものがまだありません。2つ以上あると並べ替えられます。</p>'}
+    ${l.map(([h, list, rows]) => `<section class="sec"><h2>${esc(h)}</h2><div data-sort="${list}">${rows.map(([id, name]) => `<div class="row" data-id="${id}"><span class="body"><b>${esc(name) || '(空の行)'}</b></span><button class="grip" aria-label="「${esc(name)}」を動かす。上下の矢印キーでも動かせます">≡</button></div>`).join('')}</div></section>`).join('')}`;
+}
+// 画面に並んだ順番を記録に移す。ほかの欄のものの位置は変えない
+function saveOrder(box) {
+  const ids = [...box.children].map(e => e.dataset.id), [list, memo] = box.dataset.sort.split('|');
+  change(() => {
+    if (memo) { const m = find('memos', memo), l = m.text.split('\n'); m.text = ids.map(i => l[i]).join('\n'); return; }
+    const by = new Map(S[list].map(x => [x.id, x])), queue = ids.filter(i => by.has(i));
+    S[list] = S[list].map(x => ids.includes(x.id) ? by.get(queue.shift()) : x);
+  }, '並べ替え');
+}
+let drag = null;
+document.addEventListener('pointerdown', e => {
+  const grip = e.target.closest('.grip');
+  if (!grip || drag || e.button) return;
+  const row = grip.closest('.row');
+  drag = { row, box: row.parentNode, y: e.clientY, grab: e.clientY - row.getBoundingClientRect().top, id: e.pointerId, start: [...row.parentNode.children].indexOf(row) };
+  row.classList.add('drag');
+  // 指が画面の端にあるあいだは、画面も一緒に動かす
+  drag.timer = setInterval(() => { const s = drag.y < 70 ? -9 : drag.y > innerHeight - 120 ? 9 : 0; if (s) { scrollBy(0, s); dragTo(); } }, 16);
+});
+// 指で持っている行はそのままにし、まわりの行をよける。持っている行を付け替えると、iPhoneで指の動きが途切れるため
+function dragTo() {
+  const { row, box, y, grab } = drag;
+  row.style.transform = '';
+  const mid = e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
+  const at = y - grab + row.offsetHeight / 2;
+  while (row.nextElementSibling && at > mid(row.nextElementSibling)) box.insertBefore(row.nextElementSibling, row);
+  while (row.previousElementSibling && at < mid(row.previousElementSibling)) row.after(row.previousElementSibling);
+  row.style.transform = `translateY(${y - grab - row.getBoundingClientRect().top}px)`;
+}
+document.addEventListener('pointermove', e => { if (drag && e.pointerId === drag.id) { drag.y = e.clientY; dragTo(); } });
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const { row, box, start, timer } = drag;
+  clearInterval(timer); drag = null;
+  if (type === 'pointerup' && [...box.children].indexOf(row) !== start) saveOrder(box); else render();
+});
+document.addEventListener('keydown', e => {
+  const row = e.target.closest('.grip') && e.target.closest('.row');
+  if (!row || drag || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  e.preventDefault();
+  const box = row.parentNode, other = e.key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling;
+  if (!other) return;
+  if (e.key === 'ArrowUp') row.after(other); else row.before(other);
+  const g = [...document.querySelectorAll('[data-sort]')].indexOf(box), i = [...box.children].indexOf(row);
+  saveOrder(box);
+  $('.grip', document.querySelectorAll('[data-sort]')[g].children[i]).focus();
+});
 
 /* ---------- 画面 ---------- */
 const VIEWS = {
@@ -337,30 +418,30 @@ const VIEWS = {
       ${!mv ? `<a class="warn" href="#dates"><b class="w">まず、引っ越し日と退去日を入れてください</b><br>仮の日付でかまいません。入れると、届け出などの日付が自動で決まります。</a>` : S.dates.notice ? '' : `<a class="warn" href="#dates"><b class="w">解約予告の期間がまだ入っていません</b><br>契約書で「何か月前までに伝えるか」を見て入れると、解約を伝える期限が出ます。</a>`}
       ${late ? `<div class="warn stack"><p><b class="w">控えを${late}日間取っていません</b><br>スマホが壊れると、入れた内容が消えます。</p><button class="btn" data-act="backup">控えを書き出す</button></div>` : ''}
       <a class="find" href="#search">入れたものを探す</a>
-      <section class="card green"><h2>今の状況${st ? `<small>${jp(st.date)}</small>` : ''}</h2><p class="pre">${st ? esc(st.text) : '<span class="s">まだ書いていません</span>'}</p><button class="link" data-act="status">今の状況を書く</button></section>
+      <section class="card green" data-act="status"><h2>今の状況${st ? `<small>${jp(st.date)}</small>` : ''}</h2><p class="pre">${st ? esc(st.text) : '<span class="s">まだ書いていません</span>'}</p><button class="link" data-act="status">今の状況を書く</button></section>
       ${soon.length ? `<section class="sec"><h2>日付が近いもの</h2>${soon.map(schedRow).join('')}</section>` : ''}
       <section class="sec"><h2>次にやること<button class="link" data-act="stage" data-id="all">全部見る</button></h2>${next.length ? next.map(taskRow).join('') : `<p class="empty">${cur < 0 ? '全部終わりました。おつかれさまでした。' : '今の段階は返事を待つだけです。'}</p>`}</section>
       ${wait.length ? `<section class="sec"><h2>返事を待っているもの</h2>${wait.map(taskRow).join('')}</section>` : ''}`;
   },
   tasks() {
     if (ui.stage !== 'all' && !find('stages', ui.stage)) ui.stage = 'all';
-    const all = ui.stage === 'all', open = S.tasks.filter(t => t.status !== 'done'), done = S.tasks.filter(t => t.status === 'done' && (all || t.stage === ui.stage));
+    const all = ui.stage === 'all', open = S.tasks.filter(t => t.status !== 'done');
     const hot = all ? sortDue(open.filter(t => near(dueDate(t.due, S.dates)))) : [];
-    return `<div class="top"><h1>やること</h1><small>${S.tasks.length}件のうち ${S.tasks.filter(t => t.status === 'done').length}件が済み</small></div>
-      <div class="chips">${[['all', 'すべて'], ...stageOptions()].map(([k, v]) => `<button data-act="cat" data-id="${k}" aria-pressed="${ui.stage === k}">${esc(v)}</button>`).join('')}<button class="new" data-act="plus" data-id="stages" aria-expanded="${ui.add === 'stages'}">+ 項目を足す</button></div>
+    return `${titleBar('やること')}<small class="sub">${S.tasks.length}件のうち ${S.tasks.filter(t => t.status === 'done').length}件が済み</small>
+      <div class="chips">${stageChips()}<button class="new" data-act="plus" data-id="stages" aria-expanded="${ui.add === 'stages'}">+ 項目を足す</button></div>
       ${adder('stages')}
       <button class="btn" data-act="newtask">+ 日付や説明もつけて足す</button>
       ${hot.length ? `<section class="sec hot"><h2>期限が近い</h2>${hot.map(taskRow).join('')}</section>` : ''}
       ${all ? `<button class="link" data-act="foldall">${S.stages.every(g => g.closed) ? '全部開く' : '全部閉じる'}</button>` : ''}
       ${S.stages.filter(g => all || g.id === ui.stage).map(g => {
-        const l = sortDue(open.filter(t => t.stage === g.id && !hot.includes(t)));
-        const none = S.tasks.some(t => t.stage === g.id) ? (hot.some(t => t.stage === g.id) ? '残りは「期限が近い」にあります' : '全部済みました') : '右の + で足せます';
+        const l = open.filter(t => t.stage === g.id && !hot.includes(t));
+        const rows = [...l, ...doneLast(S.tasks.filter(t => t.stage === g.id && t.status === 'done'), () => true)];
+        const none = hot.some(t => t.stage === g.id) ? '残りは「期限が近い」にあります' : '右の + で足せます';
         // 1つだけに絞り込んでいるときは、いつも開いておく
-        const shut = all && g.closed, title = `${esc(g.head)}<small class="n">${l.length}件</small>`;
-        const name = (all ? `<button class="fold" data-act="fold" data-id="${g.id}" aria-expanded="${!shut}"><i>${shut ? '▶' : '▼'}</i>${title}</button>` : title) + `<button class="fix" data-act="editstage" data-id="${g.id}">直す</button>`;
-        return `<section class="sec">${head(name, 'tasks|' + g.id)}${shut ? '' : l.map(taskRow).join('') || `<p class="s none">${none}</p>`}</section>`;
-      }).join('')}
-      ${done.length ? `<button class="link" data-act="showdone" aria-expanded="${ui.showDone}">済んだもの ${done.length}件を${ui.showDone ? '隠す' : '見る'}</button>${ui.showDone ? `<section class="sec"><h2>済んだもの</h2>${done.map(taskRow).join('')}</section>` : ''}` : ''}`;
+        const shut = all && g.closed;
+        const name = (all ? foldName('fold', g.id, shut, esc(g.head), l.length) : `${esc(g.head)}<small class="n">${l.length}件</small>`) + `<button class="fix" data-act="editstage" data-id="${g.id}">直す</button>`;
+        return `<section class="sec">${head(name, 'tasks|' + g.id)}${shut ? '' : rows.map(taskRow).join('') || `<p class="s none">${none}</p>`}</section>`;
+      }).join('')}`;
   },
   cal() {
     const m = ui.month || (ui.month = today().slice(0, 7)), list = L.schedule(S), first = m + '-01';
@@ -389,58 +470,57 @@ const VIEWS = {
       <div class="acts"><button type="button" class="btn o" data-act="back">やめる</button><button class="btn">この日付にする</button></div></form>`;
   },
   goods() {
-    const D = [['think', '迷い中'], ['take', '持っていく'], ['sell', '売る'], ['trash', '捨てる']];
-    const list = S.items.filter(i => i.dest === ui.dest), bulky = S.items.filter(i => i.dest === 'trash' && i.bulky).length;
-    return `<h1>荷物</h1>${goodsSeg('goods')}
+    const D = Object.entries(DEST);
+    const list = doneLast(S.items.filter(i => i.dest === ui.dest)), bulky = S.items.filter(i => i.dest === 'trash' && i.bulky).length;
+    return `${titleBar('荷物')}${goodsSeg('goods')}
       <div class="four">${D.map(([k, v]) => `<button data-act="dest" data-id="${k}" aria-pressed="${ui.dest === k}"><b>${S.items.filter(i => i.dest === k).length}</b>${v}</button>`).join('')}</div>
       <form class="quick" data-quick="items"><input name="name" placeholder="荷物の名前(例:本棚)" aria-label="荷物の名前" required><button class="btn">足す</button></form>
-      <div class="stack">${list.map(i => `<div class="card item"><button class="body" data-act="edit" data-list="items" data-id="${i.id}"><b>${esc(i.name)}</b>${i.bulky && i.dest === 'trash' ? ' <span class="tag">粗大ごみ</span>' : ''}<br><small>${esc([i.size, i.note].filter(Boolean).join('　')) || '大きさやメモを足す'}</small></button>${del('items', i.id, i.name)}
-        <div class="pick">${D.filter(([k]) => k !== i.dest).map(([k, v]) => `<button data-act="send" data-id="${i.id}" data-v="${k}">${v}</button>`).join('')}</div></div>`).join('') || `<p class="empty">${S.items.length ? 'ここに入っている荷物はありません。' : 'まず、本棚や冷蔵庫など大きな物から足してください。'}</p>`}</div>
+      ${list.length ? `<section class="sec">${list.map(i => `<div class="row${i.done ? ' done' : ''}">${box(i.done, 'packed', i.id, i.name + 'を済みにする')}<button class="body" data-act="edit" data-list="items" data-id="${i.id}"><b>${esc(i.name)}</b></button>${del('items', i.id, i.name)}</div>`).join('')}</section>` : `<p class="empty">${S.items.length ? 'ここに入っている荷物はありません。' : 'まず、本棚や冷蔵庫など大きな物から足してください。'}</p>`}
       ${bulky ? `<div class="warn"><b>捨てる物のうち、${bulky}件は粗大ごみ</b><br><small>回収日が決まったら「日程」に入れてください</small></div>` : ''}`;
   },
   buy() {
-    const W = [['pack', '荷造りに使う'], ['movein', '入居の日までに要る'], ['later', '住んでから考える']];
     const rest = S.buys.filter(b => !b.done), noPrice = rest.filter(b => b.price == null).length;
-    return `<h1>荷物</h1>${goodsSeg('buy')}
+    return `${titleBar('荷物')}${goodsSeg('buy')}
       <div class="card top"><span>まだ買っていない物</span><b>${rest.length}点　約${yen(buyTotal())}</b></div>${noPrice ? `<p class="s" style="margin-top:6px">${noPrice}点は値段がまだ入っていません。</p>` : ''}
-      ${W.map(([k, v]) => { const l = S.buys.filter(b => b.when === k); return `<section class="sec">${head(v, 'buys|' + k)}${l.map(b => `<div class="row${b.done ? ' done' : ''}">${box(b.done, 'bought', b.id, b.name + 'を買った')}<button class="body" data-act="edit" data-list="buys" data-id="${b.id}"><b>${esc(b.name)}</b>${b.note ? `<small>${esc(b.note)}</small>` : ''}</button><span class="d s">${b.price == null ? '' : yen(b.price)}</span>${del('buys', b.id, b.name)}</div>`).join('') || '<p class="s none">右の + で足せます</p>'}</section>`; }).join('')}`;
+      ${S.groups.map(({ id: k }) => { const v = WHEN[k], l = doneLast(S.buys.filter(b => b.when === k)), shut = S.folded[k]; return `<section class="sec">${head(foldName('foldbuy', k, shut, v, l.filter(b => !b.done).length), 'buys|' + k)}${shut ? '' : l.map(b => `<div class="row${b.done ? ' done' : ''}">${box(b.done, 'bought', b.id, b.name + 'を買った')}<button class="body" data-act="edit" data-list="buys" data-id="${b.id}"><b>${esc(b.name)}</b>${b.note ? `<small>${esc(b.note)}</small>` : ''}</button><span class="d s">${b.price == null ? '' : yen(b.price)}</span>${del('buys', b.id, b.name)}</div>`).join('') || '<p class="s none">右の + で足せます</p>'}</section>`; }).join('')}`;
   },
   box() {
-    return `<h1>荷物</h1>${goodsSeg('box')}
-      <section class="sec">${head('箱の一覧', 'boxes')}${[...S.boxes].sort(by('no')).map(b => `<div class="row"><b class="no">${b.no ?? '―'}</b><button class="body" data-act="edit" data-list="boxes" data-id="${b.id}"><b>${esc(b.content) || '中身はまだ書いていません'}</b>${b.room ? `<small>${esc(b.room)}</small>` : ''}</button>${b.first ? '<span class="tag g">すぐ開ける</span>' : ''}${b.size ? `<span class="tag">${esc(b.size)}サイズ</span>` : ''}${del('boxes', b.id, labelOf('boxes', b))}</div>`).join('') || '<p class="s none">右の + で箱を足せます。箱に同じ番号を書いておくと、新居で探さずに済みます。</p>'}</section>`;
+    return `${titleBar('荷物')}${goodsSeg('box')}
+      <section class="sec">${head('箱の一覧', 'boxes')}${S.boxes.map(b => `<div class="row"><b class="no">${b.no ?? '―'}</b><button class="body" data-act="edit" data-list="boxes" data-id="${b.id}"><b>${esc(b.content) || '中身はまだ書いていません'}</b>${b.room ? `<small>${esc(b.room)}</small>` : ''}</button>${b.first ? '<span class="tag g">すぐ開ける</span>' : ''}${b.size ? `<span class="tag">${esc(b.size)}サイズ</span>` : ''}${del('boxes', b.id, labelOf('boxes', b))}</div>`).join('') || '<p class="s none">右の + で箱を足せます。箱に同じ番号を書いておくと、新居で探さずに済みます。</p>'}</section>`;
   },
   memo() {
     const st = S.status;
-    const line = (m, l, i) => /^[☐☑]/.test(l) ? `<button class="l${l[0] === '☑' ? ' x' : ''}" data-act="line" data-id="${m.id}" data-v="${i}" aria-pressed="${l[0] === '☑'}">${esc(l)}</button>` : `<span class="l">${esc(l) || '&nbsp;'}</span>`;
-    return `<h1>メモ</h1>${memoSeg('memo')}
-      <section class="card green"><h2>今の状況${st[0] ? `<small>${jp(st[0].date)}</small>` : ''}</h2><p class="pre">${st[0] ? esc(st[0].text) : '<span class="s">まだ書いていません</span>'}</p><button class="link" data-act="status">今の状況を書く</button></section>
+    const line = (m, l, i) => /^[☐☑]/.test(l) ? `<button class="l${l[0] === '☑' ? ' ticked' : ''}" data-act="line" data-id="${m.id}" data-v="${i}" aria-pressed="${l[0] === '☑'}">${esc(l)}</button>` : `<span class="l">${esc(l) || '&nbsp;'}</span>`;
+    return `${titleBar('メモ')}${memoSeg('memo')}
+      <section class="card green" data-act="status"><h2>今の状況${st[0] ? `<small>${jp(st[0].date)}</small>` : ''}</h2><p class="pre">${st[0] ? esc(st[0].text) : '<span class="s">まだ書いていません</span>'}</p><button class="link" data-act="status">今の状況を書く</button></section>
       ${st.length > 1 ? `<details class="card"><summary class="link">前の状況を見る(${st.length - 1}件)</summary>${st.slice(1).map((x, i) => `<div class="row"><span class="body"><small>${jp(x.date)}</small><span class="pre">${esc(x.text)}</span></span><button class="x" data-act="delstatus" data-id="${i + 1}" aria-label="この状況を消す" title="消す">×</button></div>`).join('')}</details>` : ''}
-      <section class="sec">${head('メモの一覧', 'memos')}<div class="memos">${S.memos.map(m => `<div class="memo ${m.color}"><button data-act="edit" data-list="memos" data-id="${m.id}">${esc(m.title)}</button>${m.text ? m.text.split('\n').map((l, i) => line(m, l, i)).join('') : ''}${del('memos', m.id, m.title)}</div>`).join('')}</div></section>`;
+      <section class="sec">${head('メモの一覧', 'memos')}<div class="memos">${S.memos.map(m => `<div class="memo ${m.color}"><button class="body" data-act="edit" data-list="memos" data-id="${m.id}">${esc(m.title)}</button>${m.text ? m.text.split('\n').map((l, i) => line(m, l, i)).join('') : ''}${del('memos', m.id, m.title)}</div>`).join('')}</div></section>`;
   },
   rooms() {
-    const room = find('rooms', ui.room) || S.rooms[S.rooms.length - 1];
-    const R = [...S.rooms].sort((a, b) => !!b.chosen - !!a.chosen);
+    const room = roomNow(), seen = seenNow();
+    const checks = [...S.checks.filter(c => !seen.includes(c.id)), ...seen.map(id => find('checks', id)).filter(Boolean)];
+    const R = S.rooms;
     const v = (x, f) => x == null || x === '' ? '<span class="s">―</span>' : f(x);
     const ROWS = [['家賃', 'rent', x => `<b>${yen(x)}</b>`], ['初期費用', 'initial', yen], ['駅から', 'walk', x => `徒歩${x}分`], ['窓', 'window', esc],
       ['冷蔵庫置き場', 'fridge', x => `<span class="${S.fridge && x < S.fridge ? 'w' : ''}">幅${x}cm</span>`], ['洗濯機置き場', 'washer', esc], ['玄関の幅', 'door', esc], ['音・におい', 'noise', esc], ['感想', 'note', x => `<span class="pre">${esc(x)}</span>`]];
     const bad = R.filter(r => S.fridge && r.fridge != null && r.fridge < S.fridge);
-    return `<h1>メモ</h1>${memoSeg('rooms')}<button class="btn" data-act="add" data-list="rooms">+ 部屋を足す</button>
+    return `${titleBar('メモ')}${memoSeg('rooms')}<button class="btn" data-act="add" data-list="rooms">+ 部屋を足す</button>
       ${R.length ? `<div class="card scroll"><table><tr><td></td>${R.map(r => `<th><button data-act="edit" data-list="rooms" data-id="${r.id}">${esc(r.name)}</button>${del('rooms', r.id, r.name)}<br>${r.chosen ? '<span class="tag g">ここに決めた</span>' : ''}</th>`).join('')}</tr>
-        ${ROWS.map(([t, k, f]) => `<tr><td>${t}</td>${R.map(r => `<td>${v(r[k], f)}</td>`).join('')}</tr>`).join('')}
+        ${ROWS.map(([t, k, f]) => `<tr><td>${t}</td>${R.map(r => `<td data-act="edit" data-list="rooms" data-id="${r.id}">${v(r[k], f)}</td>`).join('')}</tr>`).join('')}
         <tr><td>見た所</td>${R.map(r => `<td>${S.checks.filter(c => r.seen.includes(c.id)).length} / ${S.checks.length}</td>`).join('')}</tr>
         <tr><td>写真</td>${R.map(r => `<td><div class="ph">${r.photos.filter(p => photos.has(p)).map(p => `<button data-act="photo" data-id="${r.id}" data-v="${p}" aria-label="写真を大きく見る"><img src="${photos.get(p)}" alt=""></button>`).join('')}</div><button class="link" data-act="addphoto" data-id="${r.id}">写真を足す</button></td>`).join('')}</tr>
         <tr><td></td>${R.map(r => `<td><button class="link" data-act="edit" data-list="rooms" data-id="${r.id}">直す</button></td>`).join('')}</tr></table></div>` : '<p class="empty">見た部屋を足すと、家賃や寸法を並べて比べられます。</p>'}
       ${bad.length ? `<div class="warn"><b class="w">今の冷蔵庫が入らない部屋:${bad.map(r => esc(r.name)).join('、')}</b></div>` : ''}
       <label class="f"><span>今の冷蔵庫の幅(cm)</span><input type="number" min="0" step="any" data-fridge value="${S.fridge ?? ''}"><small>入れておくと、置き場に入らない部屋を知らせます</small></label>
       <section class="sec">${head('内見で見る所', 'checks')}
-        ${room ? `<div class="chips which">${S.rooms.map(r => `<button data-act="room" data-id="${r.id}" aria-pressed="${r === room}">${esc(r.name)}</button>`).join('')}</div>` : '<p class="s none">部屋を足すと、部屋ごとに印を付けられます。</p>'}
-        ${S.checks.map(c => { const on = room && room.seen.includes(c.id); return `<div class="row${on ? ' done' : ''}">${room ? box(on, 'seen', c.id, c.name + 'を見た') : ''}<button class="body" data-act="edit" data-list="checks" data-id="${c.id}"><b>${esc(c.name)}</b>${c.note ? `<small>${esc(c.note)}</small>` : ''}</button>${del('checks', c.id, c.name)}</div>`; }).join('')}</section>`;
+        ${room ? `<div class="chips which">${S.rooms.map(r => `<button data-act="room" data-id="${r.id}" aria-pressed="${r === room}">${esc(r.name)}</button>`).join('')}</div>` : ''}
+        ${checks.map(c => { const on = seen.includes(c.id); return `<div class="row${on ? ' done' : ''}">${box(on, 'seen', c.id, c.name + 'を見た')}<button class="body" data-act="edit" data-list="checks" data-id="${c.id}"><b>${esc(c.name)}</b>${c.note ? `<small>${esc(c.note)}</small>` : ''}</button>${del('checks', c.id, c.name)}</div>`; }).join('')}</section>`;
   },
   cost() {
     const chosen = S.rooms.find(r => r.chosen && r.initial != null), b = buyTotal();
     const auto = [chosen && [`初期費用(${chosen.name})`, chosen.initial, 'rooms'], b && ['まだ買っていない物', b, 'buy']].filter(Boolean);
     const sum = [...auto.map(a => a[1]), ...S.costs.map(c => c.amount || 0)].reduce((x, y) => x + y, 0);
-    return `<h1>メモ</h1>${memoSeg('cost')}<div class="card top"><span>合計</span><b style="font-size:24px">${yen(sum)}</b></div>
+    return `${titleBar('メモ')}${memoSeg('cost')}<div class="card top"><span>合計</span><b style="font-size:24px">${yen(sum)}</b></div>
       <section class="sec">${head('費用の一覧', 'costs')}${auto.map(([t, n, h]) => `<a class="row" href="#${h}"><span class="body"><b>${esc(t)}</b><small>自動で入ります</small></span><span class="d">${yen(n)}</span></a>`).join('')}${S.costs.map(c => `<div class="row"><button class="body" data-act="edit" data-list="costs" data-id="${c.id}"><b>${esc(c.name)}</b></button><span class="d${c.amount == null ? ' s' : ''}">${c.amount == null ? '金額はまだ' : yen(c.amount)}</span>${del('costs', c.id, c.name)}</div>`).join('')}</section>
       ${auto.length ? '' : '<p class="s">「ここに決めた」部屋の初期費用と、買う物の値段は自動で足されます。</p>'}`;
   },
@@ -453,6 +533,7 @@ const VIEWS = {
       <p><b>${b && b.made ? `最後に取った日 ${jp(b.from)}` : 'まだ控えを取っていません'}</b></p>
       <p class="s">iPhoneでは、次の画面で「"ファイル"に保存」を選びます。iCloud Driveに入れると、iPhoneが壊れても残ります。</p>
       <button class="btn" data-act="backup">控えを書き出す</button><button class="btn o" data-act="restore">控えを読み込む</button></section>
+      <section class="card stack"><h2>元に戻す</h2>${past.length ? `<p>最後の変更:${esc(past[past.length - 1].msg)}</p><button class="btn o" data-act="undo">1つ前に戻す</button>` : '<p>まちがえて消したときなどに、1つずつ戻せます。アプリを開き直すと戻せなくなります。今は戻せる変更がありません。</p>'}</section>
       <section class="card stack"><h2>最初の状態に戻す</h2><p>試しに入れたものを全部消して、最初からやり直します。</p><button class="btn red" data-act="reset">全部消して最初に戻す</button></section>`;
   },
 };
@@ -494,7 +575,7 @@ function render() {
   const v = route(), a = document.activeElement, m = $('#app');
   const had = a && m.contains(a) && a.dataset.act ? `[data-act="${a.dataset.act}"][data-id="${a.dataset.id || ''}"]` : null;
   if (v !== 'dates') ui.draft = null;
-  m.innerHTML = VIEWS[v]();
+  m.innerHTML = ui.sort && SORTS[v] ? sortView(v) : VIEWS[v]();
   const f = $('.adder', m);
   if (f) for (const k in ui.addVals) f.elements[k].value = ui.addVals[k];
   $('#tabs').innerHTML = TABS.map(([h, t, p], i) => `<a href="#${h}"${PARENT[v] === i ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"/></svg>${t}</a>`).join('');
@@ -522,36 +603,38 @@ function download(name, text, type) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name; a.click();
-  toast('ファイルを書き出しました');
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   return Promise.resolve(true);
 }
 const adderFocus = () => { const f = $('.adder'); if (f) { f.scrollIntoView({ block: 'nearest' }); f.elements[0].focus(); } };
-const setStatus = (id, v) => { const t = find('tasks', id); if (t.status !== v) change(() => { find('tasks', id).status = v; }, `「${t.title}」を${{ todo: 'まだ', wait: '返事待ち', done: '済み' }[v]}にしました`); };
+const mark = (t, v) => { t.status = v; t.doneAt = v === 'done' ? Date.now() : 0; };
+const tick = (list, id) => change(() => { const x = find(list, id); x.done = !x.done; x.doneAt = x.done ? Date.now() : 0; });
 const ACT = {
-  check: d => setStatus(d.id, find('tasks', d.id).status === 'done' ? 'todo' : 'done'),
+  sort: () => { ui.sort = !ui.sort; ui.add = null; render(); scrollTo(0, 0); },
+  check: d => change(() => { const t = find('tasks', d.id); mark(t, t.status === 'done' ? 'todo' : 'done'); }),
   opentask: d => openTask(d.id),
-  tstatus: d => { find('tasks', d.id).status = d.v; save(); render(); const y = $('#dlg').scrollTop; openTask(d.id); $('#dlg').scrollTop = y; },
+  tstatus: d => { keepTask(); mark(find('tasks', d.id), d.v); save(); render(); const y = $('#dlg').scrollTop; openTask(d.id); $('#dlg').scrollTop = y; },
   deltask: d => { $('#dlg').close(); remove('tasks', d.id); },
   close: () => leaveDialog(),
   del: d => remove(d.list, d.id),
   delstatus: d => change(() => S.status.splice(d.id, 1), '前の状況を消しました'),
   fold: d => { const g = find('stages', d.id); g.closed = !g.closed; if (g.closed && ui.add === 'tasks|' + g.id) ui.add = null; save(); render(); },
   foldall: () => { const shut = !S.stages.every(g => g.closed); S.stages.forEach(g => { g.closed = shut; }); if (shut) ui.add = null; save(); render(); },
-  plus: d => { const g = d.id.startsWith('tasks|') && find('stages', d.id.slice(6)); if (g && g.closed) { g.closed = false; save(); } ui.add = ui.add === d.id ? null : d.id; ui.addVals = {}; render(); adderFocus(); },
+  plus: d => { const w = d.id.startsWith('buys|') && d.id.slice(5); if (w && S.folded[w]) { S.folded[w] = false; save(); } const g = d.id.startsWith('tasks|') && find('stages', d.id.slice(6)); if (g && g.closed) { g.closed = false; save(); } ui.add = ui.add === d.id ? null : d.id; ui.addVals = {}; render(); adderFocus(); },
   editstage: d => editStage(d.id),
   cat: d => { ui.stage = d.id; ui.add = null; render(); },
   stage: d => { ui.stage = d.id; location.hash = 'tasks'; },
-  showdone: () => { ui.showDone = !ui.showDone; render(); },
   newtask: () => addTask(),
   add: d => edit(d.list), edit: d => edit(d.list, d.id),
   month: d => { ui.month = L.addMonths(ui.month + '-01', +d.id).slice(0, 7); render(); },
   day: d => edit('events', null, { date: d.id }),
   room: d => { ui.room = d.id; render(); },
-  seen: d => change(() => { const r = find('rooms', ui.room) || S.rooms[S.rooms.length - 1], i = r.seen.indexOf(d.id); if (i < 0) r.seen.push(d.id); else r.seen.splice(i, 1); }),
+  seen: d => change(() => { const l = seenNow(), i = l.indexOf(d.id); if (i < 0) l.push(d.id); else l.splice(i, 1); }),
   dest: d => { ui.dest = d.id; render(); },
-  send: d => { const i = find('items', d.id); change(() => { find('items', d.id).dest = d.v; }, `「${i.name}」を「${{ think: '迷い中', take: '持っていく', sell: '売る', trash: '捨てる' }[d.v]}」にしました`); },
-  bought: d => change(() => { const b = find('buys', d.id); b.done = !b.done; }),
+  bought: d => tick('buys', d.id),
+  packed: d => tick('items', d.id),
+  foldbuy: d => { S.folded[d.id] = !S.folded[d.id]; if (S.folded[d.id] && ui.add === 'buys|' + d.id) ui.add = null; save(); render(); },
+  undo: () => { S = JSON.parse(past.pop().before); save(); render(); },
   line: d => change(() => { const m = find('memos', d.id), l = m.text.split('\n'); l[d.v] = (l[d.v][0] === '☐' ? '☑' : '☐') + l[d.v].slice(1); m.text = l.join('\n'); }),
   status: () => openForm({ title: '今の状況', fields: [{ k: 'text', label: '今どうなっているか、次に何をするか', type: 'area', req: 1 }], onSave: v => change(() => S.status.unshift({ date: today(), text: v.text }), '今の状況を書きました') }),
   back: () => { ui.draft = null; location.hash = 'home'; },
@@ -562,7 +645,6 @@ const ACT = {
     if (!ok) return; // 途中でやめたときは、取ったことにしない
     localStorage.setItem(BACKUP, JSON.stringify({ from: today(), made: true, dirty: false }));
     render();
-    toast('控えを取りました');
   }); },
   restore: () => pickFile('.json,application/json', false, async ([f]) => {
     let b;
@@ -577,7 +659,7 @@ const ACT = {
   }),
   reset: () => openForm({ title: '入れたものを全部消しますか', fields: [], saveLabel: '全部消す', onSave: () => change(() => { S = L.initial(); }, '最初の状態に戻しました') }),
 };
-document.addEventListener('click', e => { const b = e.target.closest('#app [data-act], #dlg [data-act]'); if (b) ACT[b.dataset.act](b.dataset); });
+document.addEventListener('click', e => { const b = e.target.closest('#app [data-act], #dlg [data-act]') || $('.body[data-act]', e.target.closest('#app .row, #app .memo') || document.createElement('i')); if (b) ACT[b.dataset.act](b.dataset); });
 document.addEventListener('input', e => {
   const t = e.target, f = t.closest('.adder');
   if (t.closest('#dates')) preview();
@@ -600,9 +682,9 @@ document.addEventListener('submit', e => {
   }
   if (e.target.dataset.quick) { e.preventDefault(); const name = e.target.elements.name.value.trim(); if (name) { change(() => S.items.push({ id: uid(), name, size: '', note: '', dest: ui.dest, bulky: false })); $('[data-quick] input').focus(); } }
 });
-addEventListener('hashchange', () => { ui.add = null; render(); scrollTo(0, 0); });
+addEventListener('hashchange', () => { ui.add = null; ui.sort = false; render(); scrollTo(0, 0); });
 // 別のタブで変えたときも同じ内容にそろえる
-addEventListener('storage', e => { if (e.key === KEY) { S = load(); render(); } });
+addEventListener('storage', e => { if (e.key === KEY && !drag) { past.length = 0; S = load(); render(); } });
 render();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');

@@ -155,6 +155,17 @@ function migrate(s) {
   }
   if (s.v === 2) { addMore(s); s.v = 3; }
   if (s.v !== 3) throw new Error('読めない版の記録: ' + s.v);
+  s.folded = s.folded || {}; // 閉じている「買う物」の欄
+  s.groups = s.groups || ['pack', 'movein', 'later'].map(id => ({ id })); // 「買う物」の欄の順番
+  if (!s.ordered) {
+    // 前は日付順などで自動に並べていた。その見た目のまま、手で並べ替えられる形にする
+    const due = t => dueDate(t.due, s.dates) || '9999';
+    s.tasks.sort((a, b) => due(a).localeCompare(due(b)));
+    s.boxes.sort((a, b) => (a.no || 0) - (b.no || 0));
+    s.rooms.sort((a, b) => !!b.chosen - !!a.chosen);
+    s.ordered = true;
+  }
+  s.seen = s.seen || [];     // 部屋を足す前に、内見で見る所に付けた印
   return s;
 }
 

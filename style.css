@@ -26,6 +26,9 @@ small,.s{font-size:14px;color:var(--g);font-weight:400}
 .empty{color:var(--g);background:var(--soft);border-radius:13px;padding:18px 15px}
 .pre{white-space:pre-wrap}
 
+/* 枠のどこを押しても開く(iPhoneは、この指定がないと文字の外を押しても反応しない) */
+.row,.memo,[data-act]{cursor:pointer}
+
 /* 下のボタン。広い画面では左に出す */
 #tabs{position:fixed;z-index:5;left:0;right:0;bottom:0;background:var(--soft);border-top:1px solid var(--band);display:grid;grid-template-columns:repeat(5,1fr);text-align:center;font-size:12.5px;color:var(--g);padding:7px 8px calc(5px + env(safe-area-inset-bottom))}
 #tabs svg{width:26px;height:26px;display:block;margin:0 auto 1px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
@@ -81,9 +84,6 @@ a.row:hover,button.body:hover b,a.body:hover b{color:var(--c)}
 .four button{background:var(--soft);border-radius:12px;padding:8px 0;text-align:center;font-size:14px;border:2px solid transparent}
 .four b{display:block;font-size:22px;line-height:1.25}
 .four [aria-pressed=true]{border-color:var(--c);background:var(--cl)}
-.pick{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:7px;margin-top:10px}
-.pick button{background:#fff;border:1.5px solid #a9b8b4;border-radius:10px;padding:8px 0;text-align:center;font-weight:700;font-size:15px}
-.pick button:hover{border-color:var(--c);color:var(--c)}
 .stack>*+*{margin-top:10px}
 .quick{display:flex;gap:8px}.quick input{flex:1;min-width:0}.quick button{flex:none;width:auto;padding:0 20px}
 
@@ -102,7 +102,7 @@ tr>:first-child{min-width:104px;width:104px;color:var(--g);font-size:14px;font-w
 .memo>button:first-child{display:block;width:calc(100% - 26px);font-weight:700;font-size:16px}
 .memo>button:hover{text-decoration:underline}
 .memo .l{display:block;width:100%;padding:3px 0}
-.memo .l.x{color:var(--g);text-decoration:line-through}
+.memo .l.ticked{color:var(--g);text-decoration:line-through}
 
 /* 入力 */
 label.f{display:block}label.f>span{display:block;font-size:14.5px;font-weight:700;margin-bottom:3px}
@@ -116,8 +116,8 @@ dialog{border:0;background:#ecf6f1;border-radius:18px;padding:22px;width:min(480
 dialog::backdrop{background:#17272299}
 dialog h2{font-size:20px;margin-bottom:14px}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:20px}.acts .red{grid-column:1/-1}
-#toast{position:fixed;z-index:9;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#22312e;color:#fff;border-radius:12px;padding:11px 16px;display:none;gap:16px;width:max-content;max-width:calc(100vw - 24px)}
-#toast.on{display:flex}#toast button{color:#a9e2cc;font-weight:700;white-space:nowrap}
+#toast{position:fixed;z-index:9;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#22312e;color:#fff;border-radius:12px;padding:11px 16px;display:none;width:max-content;max-width:calc(100vw - 24px)}
+#toast.on{display:block}
 
 @media(min-width:900px){
   #tabs{right:auto;top:0;bottom:0;width:132px;display:flex;flex-direction:column;gap:6px;border:0;border-right:1px solid var(--band);padding:22px 10px;font-size:14px}
@@ -149,7 +149,6 @@ input::-webkit-date-and-time-value{text-align:left}
 .row .x{margin-right:-8px}
 .memo>.x{position:absolute;right:4px;top:6px}
 th .x{vertical-align:middle;margin-left:4px}
-.item{position:relative}.item>.body{display:block;width:calc(100% - 30px)}.item>.x{position:absolute;right:8px;top:8px}
 .adder{display:flex;flex-wrap:wrap;gap:8px;background:var(--cl);margin:0 -14px;padding:11px 14px}
 main>.adder{margin:12px 0 0;border-radius:13px}
 .adder>*{flex:1 1 130px;min-width:0}.adder>:first-child:not(:nth-last-child(2)){flex-basis:100%}.adder textarea{flex-basis:100%;min-height:76px}
@@ -165,3 +164,11 @@ dialog .top h2{margin:0}
 .which{padding:11px 0 3px}.which button{background:#fff;border:1px solid var(--band)}
 #hits>*+*{margin-top:18px}
 #hits small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+/* 並べ替え */
+.sortb{flex:none;border:1.5px solid var(--c);color:var(--c);background:var(--soft);border-radius:20px;padding:6px 15px;font-size:15px;font-weight:700}
+.sortb[aria-pressed=true]{background:var(--c);color:#fff}
+main>.sub{display:block;margin-top:4px}
+[data-sort] .row{padding:4px 0;cursor:default;background:var(--soft)}
+.grip{width:48px;height:44px;margin-right:-10px;flex:none;text-align:center;font-size:25px;line-height:40px;color:var(--c);cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.row.drag{position:relative;z-index:2;background:var(--cl);margin:0 -14px;padding:4px 14px;box-shadow:0 3px 12px #0004;-webkit-user-select:none;user-select:none}
