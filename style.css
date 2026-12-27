@@ -159,3 +159,9 @@ main>.adder{margin:12px 0 0;border-radius:13px}
 .no{font-size:22px;min-width:34px;text-align:center}
 [data-due]{align-self:end;padding-bottom:4px}
 dialog .top h2{margin:0}
+
+.find{display:block;background:#fff;border:1.5px solid #a9b8b4;border-radius:10px;padding:10px 13px;color:var(--g)}
+.find:hover{border-color:var(--c);color:var(--c)}
+.which{padding:11px 0 3px}.which button{background:#fff;border:1px solid var(--band)}
+#hits>*+*{margin-top:18px}
+#hits small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}

@@ -20,9 +20,17 @@ function load() {
   return L.migrate(raw ? JSON.parse(raw) : L.initial());
 }
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(S)); return true; }
+  try { localStorage.setItem(KEY, JSON.stringify(S)); noteChange(); return true; }
   catch (e) { toast('保存できませんでした。端末の空きを確かめてください'); return false; }
 }
+// 控えの記録 {from: 最後に取った日(まだなら使い始めた日), made: 取ったことがあるか, dirty: そのあと変えたか}
+const BACKUP = KEY + '-backup', BACKUP_DAYS = 7;
+const backupInfo = () => JSON.parse(localStorage.getItem(BACKUP) || 'null');
+function noteChange() {
+  const b = backupInfo();
+  if (!b || !b.dirty) localStorage.setItem(BACKUP, JSON.stringify({ made: false, ...(b || { from: today() }), dirty: true }));
+}
+const backupLate = () => { const b = backupInfo(), n = b && b.dirty ? diffDays(b.from, today()) : 0; return n >= BACKUP_DAYS ? n : 0; };
 // 変更は全部ここを通す。知らせを出すときは「元に戻す」も付ける
 function change(fn, msg) {
   const before = JSON.stringify(S);
@@ -177,11 +185,12 @@ const FORMS = {
   memos: { name: 'メモ', fields: [
     { k: 'title', label: '見出し', req: 1 }, { k: 'text', label: '内容', type: 'area', hint: '行の頭に ☐ を付けると、押して消せる一覧になります' },
     { k: 'color', label: '色', type: 'select', options: [['y', '黄'], ['b', '青'], ['r', '赤'], ['g', '緑']] }] },
-  costs: { name: '費用', fields: [{ k: 'name', label: '何の費用か', req: 1 }, { k: 'amount', label: '金額(円)', type: 'number', req: 1 }] },
+  checks: { name: '見る所', fields: [{ k: 'name', label: '見る所', req: 1 }, { k: 'note', label: '説明' }] },
+  costs: { name: '費用', fields: [{ k: 'name', label: '何の費用か', req: 1 }, { k: 'amount', label: '金額(円)', type: 'number', hint: 'わかってからでもよい' }] },
 };
 const nextBox = () => Math.max(0, ...S.boxes.map(b => b.no)) + 1;
 const labelOf = (list, x) => x.title || x.name || x.content || (list === 'boxes' ? `箱${x.no ?? ''}` : '');
-const NEW = { items: () => ({ dest: ui.dest === 'all' ? 'think' : ui.dest }), rooms: () => ({ photos: [] }), buys: () => ({ when: 'movein', done: false }), memos: () => ({ color: 'y' }) };
+const NEW = { items: () => ({ dest: ui.dest === 'all' ? 'think' : ui.dest }), rooms: () => ({ photos: [], seen: [] }), buys: () => ({ when: 'movein', done: false }), memos: () => ({ color: 'y' }) };
 const find = (list, id) => S[list].find(x => x.id === id);
 const drop = (list, id) => { S[list] = S[list].filter(x => x.id !== id); };
 function remove(list, id) { const name = labelOf(list, find(list, id)); change(() => drop(list, id), `「${name}」を消しました`); }
@@ -270,7 +279,7 @@ function taskInput(e) {
 }
 
 /* ---------- 部品 ---------- */
-const ui = { stage: 'all', dest: 'think', month: null, showDone: false, draft: null, add: null, addVals: {} };
+const ui = { stage: 'all', dest: 'think', month: null, showDone: false, draft: null, add: null, addVals: {}, q: '', room: null };
 const del = (list, id, name) => `<button class="x" data-act="del" data-list="${list}" data-id="${id}" aria-label="「${esc(name)}」を消す" title="消す">×</button>`;
 // 見出しの右端の + を押すと、その下に入力の枠が開く。鍵は「一覧|入れる先」
 const field = (k, label, more = '') => `<input name="${k}" placeholder="${label}" aria-label="${label}" ${more}>`;
@@ -280,7 +289,8 @@ const ADD = {
   events: { html: () => field('title', '予定の名前', 'required') + field('date', '日付', `type="date" required value="${today()}"`) + field('time', '時刻', 'type="time"'), make: v => ({ ...v, note: '' }) },
   buys: { html: () => field('name', '買う物', 'required') + field('price', '値段(なくてもよい)', 'type="number" min="0" inputmode="numeric"'), make: (v, p) => ({ name: v.name, price: v.price === '' ? null : +v.price, when: p, note: '', done: false }) },
   boxes: { html: () => field('content', '中身(あとでもよい)') + field('room', '置く場所') + `<select name="size" aria-label="段ボールの大きさ">${SIZES.map(([k, t]) => `<option value="${k}">${k ? t : '大きさ'}</option>`).join('')}</select>`, make: v => ({ ...v, no: nextBox(), first: false }) },
-  costs: { html: () => field('name', '何の費用か', 'required') + field('amount', '金額', 'type="number" min="0" inputmode="numeric" required'), make: v => ({ name: v.name, amount: +v.amount }) },
+  costs: { html: () => field('name', '何の費用か', 'required') + field('amount', '金額(あとでもよい)', 'type="number" min="0" inputmode="numeric"'), make: v => ({ name: v.name, amount: v.amount === '' ? null : +v.amount }) },
+  checks: { html: () => field('name', '見る所', 'required'), make: v => ({ name: v.name, note: '' }) },
   memos: { html: () => field('title', '見出し', 'required') + '<textarea name="text" placeholder="内容" aria-label="内容"></textarea>', make: v => ({ ...v, color: 'y' }) },
 };
 const adder = key => ui.add !== key ? '' : `<form class="adder" data-add="${key}">${ADD[key.split('|')[0]].html()}<button class="btn">足す</button></form>`;
@@ -319,12 +329,14 @@ const VIEWS = {
     const soon = L.schedule(S).filter(e => diffDays(today(), e.date) <= 14 && (e.kind === 'limit' || e.date >= today())).slice(0, 4);
     const next = cur < 0 ? [] : open.filter(t => t.stage === S.stages[cur].id && t.status === 'todo').slice(0, 3);
     const wait = open.filter(t => t.status === 'wait');
-    const st = S.status[0];
+    const st = S.status[0], late = backupLate();
     return `<div class="hero"><a class="gear" href="#settings">設定・控え</a><b>${!mv || n === 0 ? '引っ越しは' : n > 0 ? '引っ越しまで あと' : '引っ越しから'}</b>
       <strong>${!mv ? '未定' : n === 0 ? '今日' : `${Math.abs(n)}<span>日</span>`}</strong>
       <a class="dt" href="#dates">${mv ? `${jp(mv)}<u>${S.dates.moveTentative ? '仮の日付・' : ''}変える</u>` : '<u style="margin:0">引っ越し日を入れる</u>'}</a>${HERO}</div>
       <div class="step">${S.stages.map((g, i) => { const f = S.tasks.some(t => t.stage === g.id) && !open.some(t => t.stage === g.id); return `<button data-act="stage" data-id="${g.id}" class="${f ? 'f' : i === cur ? 'n' : ''}"><i>${f ? '✓' : ''}</i>${esc(g.name)}</button>`; }).join('')}</div>
       ${!mv ? `<a class="warn" href="#dates"><b class="w">まず、引っ越し日と退去日を入れてください</b><br>仮の日付でかまいません。入れると、届け出などの日付が自動で決まります。</a>` : S.dates.notice ? '' : `<a class="warn" href="#dates"><b class="w">解約予告の期間がまだ入っていません</b><br>契約書で「何か月前までに伝えるか」を見て入れると、解約を伝える期限が出ます。</a>`}
+      ${late ? `<div class="warn stack"><p><b class="w">控えを${late}日間取っていません</b><br>スマホが壊れると、入れた内容が消えます。</p><button class="btn" data-act="backup">控えを書き出す</button></div>` : ''}
+      <a class="find" href="#search">入れたものを探す</a>
       <section class="card green"><h2>今の状況${st ? `<small>${jp(st.date)}</small>` : ''}</h2><p class="pre">${st ? esc(st.text) : '<span class="s">まだ書いていません</span>'}</p><button class="link" data-act="status">今の状況を書く</button></section>
       ${soon.length ? `<section class="sec"><h2>日付が近いもの</h2>${soon.map(schedRow).join('')}</section>` : ''}
       <section class="sec"><h2>次にやること<button class="link" data-act="stage" data-id="all">全部見る</button></h2>${next.length ? next.map(taskRow).join('') : `<p class="empty">${cur < 0 ? '全部終わりました。おつかれさまでした。' : '今の段階は返事を待つだけです。'}</p>`}</section>
@@ -406,6 +418,7 @@ const VIEWS = {
       <section class="sec">${head('メモの一覧', 'memos')}<div class="memos">${S.memos.map(m => `<div class="memo ${m.color}"><button data-act="edit" data-list="memos" data-id="${m.id}">${esc(m.title)}</button>${m.text ? m.text.split('\n').map((l, i) => line(m, l, i)).join('') : ''}${del('memos', m.id, m.title)}</div>`).join('')}</div></section>`;
   },
   rooms() {
+    const room = find('rooms', ui.room) || S.rooms[S.rooms.length - 1];
     const R = [...S.rooms].sort((a, b) => !!b.chosen - !!a.chosen);
     const v = (x, f) => x == null || x === '' ? '<span class="s">―</span>' : f(x);
     const ROWS = [['家賃', 'rent', x => `<b>${yen(x)}</b>`], ['初期費用', 'initial', yen], ['駅から', 'walk', x => `徒歩${x}分`], ['窓', 'window', esc],
@@ -414,26 +427,59 @@ const VIEWS = {
     return `<h1>メモ</h1>${memoSeg('rooms')}<button class="btn" data-act="add" data-list="rooms">+ 部屋を足す</button>
       ${R.length ? `<div class="card scroll"><table><tr><td></td>${R.map(r => `<th><button data-act="edit" data-list="rooms" data-id="${r.id}">${esc(r.name)}</button>${del('rooms', r.id, r.name)}<br>${r.chosen ? '<span class="tag g">ここに決めた</span>' : ''}</th>`).join('')}</tr>
         ${ROWS.map(([t, k, f]) => `<tr><td>${t}</td>${R.map(r => `<td>${v(r[k], f)}</td>`).join('')}</tr>`).join('')}
+        <tr><td>見た所</td>${R.map(r => `<td>${S.checks.filter(c => r.seen.includes(c.id)).length} / ${S.checks.length}</td>`).join('')}</tr>
         <tr><td>写真</td>${R.map(r => `<td><div class="ph">${r.photos.filter(p => photos.has(p)).map(p => `<button data-act="photo" data-id="${r.id}" data-v="${p}" aria-label="写真を大きく見る"><img src="${photos.get(p)}" alt=""></button>`).join('')}</div><button class="link" data-act="addphoto" data-id="${r.id}">写真を足す</button></td>`).join('')}</tr>
         <tr><td></td>${R.map(r => `<td><button class="link" data-act="edit" data-list="rooms" data-id="${r.id}">直す</button></td>`).join('')}</tr></table></div>` : '<p class="empty">見た部屋を足すと、家賃や寸法を並べて比べられます。</p>'}
       ${bad.length ? `<div class="warn"><b class="w">今の冷蔵庫が入らない部屋:${bad.map(r => esc(r.name)).join('、')}</b></div>` : ''}
       <label class="f"><span>今の冷蔵庫の幅(cm)</span><input type="number" min="0" step="any" data-fridge value="${S.fridge ?? ''}"><small>入れておくと、置き場に入らない部屋を知らせます</small></label>
-      <section class="card"><h2>内見で測る・見るもの</h2><p>窓の幅と高さ、冷蔵庫と洗濯機の置き場、玄関と廊下の幅、コンセントの場所と数、照明の取り付け口、収納の奥行き、水の出方、スマホの電波、日当たり、音とにおい、ごみ置き場</p></section>`;
+      <section class="sec">${head('内見で見る所', 'checks')}
+        ${room ? `<div class="chips which">${S.rooms.map(r => `<button data-act="room" data-id="${r.id}" aria-pressed="${r === room}">${esc(r.name)}</button>`).join('')}</div>` : '<p class="s none">部屋を足すと、部屋ごとに印を付けられます。</p>'}
+        ${S.checks.map(c => { const on = room && room.seen.includes(c.id); return `<div class="row${on ? ' done' : ''}">${room ? box(on, 'seen', c.id, c.name + 'を見た') : ''}<button class="body" data-act="edit" data-list="checks" data-id="${c.id}"><b>${esc(c.name)}</b>${c.note ? `<small>${esc(c.note)}</small>` : ''}</button>${del('checks', c.id, c.name)}</div>`; }).join('')}</section>`;
   },
   cost() {
     const chosen = S.rooms.find(r => r.chosen && r.initial != null), b = buyTotal();
     const auto = [chosen && [`初期費用(${chosen.name})`, chosen.initial, 'rooms'], b && ['まだ買っていない物', b, 'buy']].filter(Boolean);
-    const sum = [...auto.map(a => a[1]), ...S.costs.map(c => c.amount)].reduce((x, y) => x + y, 0);
+    const sum = [...auto.map(a => a[1]), ...S.costs.map(c => c.amount || 0)].reduce((x, y) => x + y, 0);
     return `<h1>メモ</h1>${memoSeg('cost')}<div class="card top"><span>合計</span><b style="font-size:24px">${yen(sum)}</b></div>
-      <section class="sec">${head('費用の一覧', 'costs')}${auto.map(([t, n, h]) => `<a class="row" href="#${h}"><span class="body"><b>${esc(t)}</b><small>自動で入ります</small></span><span class="d">${yen(n)}</span></a>`).join('')}${S.costs.map(c => `<div class="row"><button class="body" data-act="edit" data-list="costs" data-id="${c.id}"><b>${esc(c.name)}</b></button><span class="d">${yen(c.amount)}</span>${del('costs', c.id, c.name)}</div>`).join('')}</section>
+      <section class="sec">${head('費用の一覧', 'costs')}${auto.map(([t, n, h]) => `<a class="row" href="#${h}"><span class="body"><b>${esc(t)}</b><small>自動で入ります</small></span><span class="d">${yen(n)}</span></a>`).join('')}${S.costs.map(c => `<div class="row"><button class="body" data-act="edit" data-list="costs" data-id="${c.id}"><b>${esc(c.name)}</b></button><span class="d${c.amount == null ? ' s' : ''}">${c.amount == null ? '金額はまだ' : yen(c.amount)}</span>${del('costs', c.id, c.name)}</div>`).join('')}</section>
       ${auto.length ? '' : '<p class="s">「ここに決めた」部屋の初期費用と、買う物の値段は自動で足されます。</p>'}`;
   },
+  search() {
+    return `<h1>探す</h1><input type="search" data-q placeholder="例:カーテン" aria-label="探す言葉" value="${esc(ui.q)}"><div id="hits">${hits()}</div>`;
+  },
   settings() {
+    const b = backupInfo();
     return `<h1>設定・控え</h1><section class="card stack"><h2>控え</h2><p>記録はこの端末のこのブラウザの中だけにあります。控えを書き出しておくと、消えたときや別の端末に移すときに読み込めます。写真も入ります。</p>
+      <p><b>${b && b.made ? `最後に取った日 ${jp(b.from)}` : 'まだ控えを取っていません'}</b></p>
+      <p class="s">iPhoneでは、次の画面で「"ファイル"に保存」を選びます。iCloud Driveに入れると、iPhoneが壊れても残ります。</p>
       <button class="btn" data-act="backup">控えを書き出す</button><button class="btn o" data-act="restore">控えを読み込む</button></section>
       <section class="card stack"><h2>最初の状態に戻す</h2><p>試しに入れたものを全部消して、最初からやり直します。</p><button class="btn red" data-act="reset">全部消して最初に戻す</button></section>`;
   },
 };
+// 探す先の表 [一覧, 見出し, 探す文字, 下に出す文字]
+const PLACES = [
+  ['tasks', 'やること', t => [t.title, t.note, t.memo, ...Object.values(t.contact || {})], t => t.memo || t.note],
+  ['events', '予定', e => [e.title, e.note], e => jp(e.date)],
+  ['items', '荷物', i => [i.name, i.size, i.note], i => [i.size, i.note].filter(Boolean).join('　')],
+  ['boxes', '箱', b => [b.content, b.room, `箱${b.no ?? ''}`], b => `${b.no ?? '―'}番の箱${b.room ? '　' + b.room : ''}`],
+  ['buys', '買う物', b => [b.name, b.note], b => b.note],
+  ['memos', 'メモ', m => [m.title, m.text], m => m.text],
+  ['rooms', '内見した部屋', r => [r.name, r.window, r.washer, r.door, r.noise, r.note], r => r.note],
+  ['costs', '費用', c => [c.name], c => c.amount == null ? '' : yen(c.amount)],
+];
+// 全角と半角、大文字と小文字、カタカナとひらがなの違いは気にしない
+const plain = s => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 96));
+function hits() {
+  const words = plain(ui.q).split(/\s+/).filter(Boolean);
+  if (!words.length) return '<p class="empty">やること、予定、荷物、箱、買う物、メモ、部屋、費用をまとめて探します。</p>';
+  const match = texts => { const all = texts.map(plain).join('\n'); return words.every(w => all.includes(w)); };
+  const found = PLACES.map(([list, name, texts, sub]) => {
+    const l = S[list].filter(x => match(texts(x)));
+    return l.length ? `<section class="sec"><h2>${name}<small>${l.length}件</small></h2>${l.map(x => `<div class="row"><button class="body" data-act="${list === 'tasks' ? 'opentask' : 'edit'}" data-list="${list}" data-id="${x.id}"><b>${esc(labelOf(list, x))}</b><small>${esc(String(sub(x) ?? '').slice(0, 200))}</small></button>${list === 'tasks' && x.status === 'done' ? '<span class="tag g">済み</span>' : ''}</div>`).join('')}</section>` : '';
+  }).join('');
+  const st = S.status.filter(x => match([x.text]));
+  return (found + (st.length ? `<section class="sec"><h2>今の状況<small>${st.length}件</small></h2>${st.map(x => `<a class="row" href="#memo"><span class="body"><small>${jp(x.date)}</small><b>${esc(x.text)}</b></span></a>`).join('')}</section>` : '')) || '<p class="empty">見つかりませんでした。短い言葉でも試してください。</p>';
+}
 function schedRow(e) {
   const hot = e.kind === 'limit' && near(e.date);
   const body = `<i class="mk ${e.kind}"></i><span class="body"><b>${esc(e.title)}${e.tentative ? '<small style="display:inline">(仮)</small>' : ''}</b><small>${[e.time, e.note].filter(Boolean).map(esc).join('　') || left(e.date)}</small></span><span class="d${hot ? ' w' : ''}">${jp(e.date)}${e.kind === 'limit' ? (e.soft ? 'ごろ' : 'まで') : ''}</span>`;
@@ -441,7 +487,7 @@ function schedRow(e) {
   if (kind === 'dates') return `<a class="row" href="#dates">${body}</a>`;
   return `<div class="row"><button class="body wide" data-act="${kind === 'event' ? 'edit' : 'opentask'}" data-list="events" data-id="${id}">${body}</button>${kind === 'event' ? del('events', id, e.title) : ''}</div>`;
 }
-const PARENT = { home: 0, settings: 0, tasks: 1, cal: 2, dates: 2, goods: 3, buy: 3, box: 3, memo: 4, rooms: 4, cost: 4 };
+const PARENT = { home: 0, search: 0, settings: 0, tasks: 1, cal: 2, dates: 2, goods: 3, buy: 3, box: 3, memo: 4, rooms: 4, cost: 4 };
 const TABS = [['home', 'ホーム', 'M3 11l9-8 9 8M5 10v10h14V10M10 20v-6h4v6'], ['tasks', 'やること', 'M4 6l2 2 3-4M4 15l2 2 3-4M13 6h8M13 15h8'], ['cal', '日程', 'M4 5h16v16H4zM4 10h16M8 2v5M16 2v5'], ['goods', '荷物', 'M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10'], ['memo', 'メモ', 'M5 3h10l4 4v14H5zM9 10h6M9 14h6']];
 const route = () => { const v = location.hash.slice(1); return Object.hasOwn(VIEWS, v) ? v : 'home'; };
 function render() {
@@ -471,14 +517,14 @@ function download(name, text, type) {
   // スマホでは共有の画面を出し、「ファイルに保存」などを選べるようにする
   const file = new File([text], name, { type });
   if (matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) {
-    navigator.share({ files: [file] }).catch(e => { if (e.name !== 'AbortError') toast('書き出せませんでした'); });
-    return;
+    return navigator.share({ files: [file] }).then(() => true, e => { if (e.name !== 'AbortError') toast('書き出せませんでした'); return false; });
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name; a.click();
   toast('ファイルを書き出しました');
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return Promise.resolve(true);
 }
 const adderFocus = () => { const f = $('.adder'); if (f) { f.scrollIntoView({ block: 'nearest' }); f.elements[0].focus(); } };
 const setStatus = (id, v) => { const t = find('tasks', id); if (t.status !== v) change(() => { find('tasks', id).status = v; }, `「${t.title}」を${{ todo: 'まだ', wait: '返事待ち', done: '済み' }[v]}にしました`); };
@@ -501,6 +547,8 @@ const ACT = {
   add: d => edit(d.list), edit: d => edit(d.list, d.id),
   month: d => { ui.month = L.addMonths(ui.month + '-01', +d.id).slice(0, 7); render(); },
   day: d => edit('events', null, { date: d.id }),
+  room: d => { ui.room = d.id; render(); },
+  seen: d => change(() => { const r = find('rooms', ui.room) || S.rooms[S.rooms.length - 1], i = r.seen.indexOf(d.id); if (i < 0) r.seen.push(d.id); else r.seen.splice(i, 1); }),
   dest: d => { ui.dest = d.id; render(); },
   send: d => { const i = find('items', d.id); change(() => { find('items', d.id).dest = d.v; }, `「${i.name}」を「${{ think: '迷い中', take: '持っていく', sell: '売る', trash: '捨てる' }[d.v]}」にしました`); },
   bought: d => change(() => { const b = find('buys', d.id); b.done = !b.done; }),
@@ -510,7 +558,12 @@ const ACT = {
   ics: () => { download('引っ越しの日程.ics', L.toICS(S), 'text/calendar'); },
   addphoto: d => pickFile('image/*', true, f => addPhotos(d.id, f)),
   photo: d => { const g = $('#dlg'); g.innerHTML = `<img class="big" src="${photos.get(d.v)}" alt="部屋の写真"><div class="acts"><button class="btn o" data-x>閉じる</button><button class="btn red" style="grid-column:auto" data-del>消す</button></div>`; $('[data-x]', g).onclick = () => g.close(); $('[data-del]', g).onclick = () => { g.close(); change(() => { const r = find('rooms', d.id); r.photos = r.photos.filter(p => p !== d.v); }, '写真を消しました'); }; g.showModal(); },
-  backup: () => { const used = new Set(S.rooms.flatMap(r => r.photos)); download(`引っ越しの控え_${today()}.json`, JSON.stringify({ app: KEY, state: S, photos: [...photos].filter(([k]) => used.has(k)) }), 'application/json'); },
+  backup: () => { const used = new Set(S.rooms.flatMap(r => r.photos)); return download(`引っ越しの控え_${today()}.json`, JSON.stringify({ app: KEY, state: S, photos: [...photos].filter(([k]) => used.has(k)) }), 'application/json').then(ok => {
+    if (!ok) return; // 途中でやめたときは、取ったことにしない
+    localStorage.setItem(BACKUP, JSON.stringify({ from: today(), made: true, dirty: false }));
+    render();
+    toast('控えを取りました');
+  }); },
   restore: () => pickFile('.json,application/json', false, async ([f]) => {
     let b;
     try { b = JSON.parse(await f.text()); } catch (e) { b = null; }
@@ -529,6 +582,7 @@ document.addEventListener('input', e => {
   const t = e.target, f = t.closest('.adder');
   if (t.closest('#dates')) preview();
   else if (t.closest('#dlg [data-task]')) taskInput(t);
+  else if ('q' in t.dataset) { ui.q = t.value; $('#hits').innerHTML = hits(); }
   else if (f) ui.addVals[t.name] = t.value;
 });
 document.addEventListener('change', e => { if ('fridge' in e.target.dataset) change(() => { S.fridge = e.target.value === '' ? null : Number(e.target.value); }); });

@@ -75,7 +75,50 @@ const TASKS = [
   ['after', '勤務先に新しい住所を伝える', '', move(14, true)],
 ];
 
-function initial() {
+// 版3で足したもの。前からの記録にも、新しく始める記録にも、同じ表から足す
+const MORE = {
+  // [項目, 題名, 説明, 日付, どれの前に置くか]
+  tasks: [
+    ['find', '内見の持ち物をそろえる', 'メジャー、スマホの充電、間取り図、メモ', null, '内見に行く'],
+    ['contract', '契約に要る書類を聞いてそろえる', '住民票や収入の証明は、取るのに日数がかかることがある', null, '新しい部屋を契約する'],
+    ['pack', '粗大ごみの出し方と料金を調べる', '時期によって混むので早めに。何を出すかも決める', null, '粗大ごみの回収を申し込む'],
+    ['pack', 'パソコンと写真の控えを取る', '壊れたときに備える'],
+    ['after', 'ごみの曜日と分け方を確かめる', '地域で違う', move(0, true)],
+    ['after', '国民健康保険の手続き', '入っている人だけ。市区町村が変わると、やめる届けと入る届けが要る', move(14, true)],
+    ['after', 'マイナンバーカードの住所を変える', '転入届と一緒に済ませる。暗証番号が要る', move(14, true)],
+    ['after', '国民年金の住所を確かめる', '会社の厚生年金ではない人だけ', move(14, true)],
+    ['after', '車やバイクの住所を変える', '持っている人だけ', move(14, true)],
+    ['after', 'サブスクと会員カードの住所を変える', '商品が届くものを先にする', move(14, true)],
+  ],
+  buys: [['延長コード', 'コンセントの場所を見てから長さを決める'], ['ごみ袋(新しい地域のもの)', '指定の袋がある地域がある'], ['掃除道具', '床を拭く布と洗剤'], ['床の傷防止シート', '家具の下に敷く']],
+  memos: [['契約書の要点', '契約の期間\n更新料\n解約の決まり\n禁止されていること'], ['家具の置き場所', '']],
+  costs: ['粗大ごみと家電の処分代', 'ネットの工事代と解約代'],
+  checks: [['窓の幅と高さ', ''], ['冷蔵庫と洗濯機の置き場', '幅と奥行き'], ['玄関と廊下の幅', ''], ['コンセントの場所と数', ''], ['ブレーカーのアンペア数', '電気をいくつ同時に使えるか'],
+    ['照明の取り付け口', ''], ['収納の奥行き', ''], ['エアコンの有無と年数', '置いていった物か、部屋の設備かも聞く'], ['水まわりのにおいと水の勢い', '台所、風呂、トイレを全部流す'], ['カビや湿気の跡', '押し入れの中、窓の周り、北側の壁'],
+    ['日当たり', ''], ['音とにおい', ''], ['スマホの電波', ''], ['ごみ置き場', '']],
+};
+function addMore(s) {
+  let n = 0;
+  const id = () => 'm' + (++n);
+  const put = (list, x, key, before) => {
+    if (list.some(y => y[key] === x[key])) return; // 自分で同じものを足していたら増やさない
+    const at = before ? list.findIndex(y => y[key] === before) : -1;
+    list.splice(at < 0 ? list.length : at, 0, x);
+  };
+  for (const [stage, title, note, due = null, before] of MORE.tasks) {
+    // 項目を消していたら、いちばん最後の項目に入れる
+    const to = s.stages.some(g => g.id === stage) ? stage : s.stages[s.stages.length - 1].id;
+    put(s.tasks, { id: id(), stage: to, title, note, due, auto: due, status: 'todo', contact: null, memo: '' }, 'title', before);
+  }
+  for (const [name, note] of MORE.buys) put(s.buys, { id: id(), name, when: 'movein', note, price: null, done: false }, 'name');
+  for (const [title, text] of MORE.memos) put(s.memos, { id: id(), title, text, color: 'b' }, 'title');
+  for (const name of MORE.costs) put(s.costs, { id: id(), name, amount: null }, 'name');
+  s.checks = MORE.checks.map(([name, note]) => ({ id: id(), name, note }));
+  s.rooms.forEach(r => { r.seen = []; }); // 見終わった所の id
+}
+
+const initial = () => migrate(base());
+function base() {
   let n = 0;
   const id = () => 'd' + (++n);
   return {
@@ -110,7 +153,8 @@ function migrate(s) {
     s.tasks.forEach(t => { delete t.cat; });
     s.v = 2;
   }
-  if (s.v !== 2) throw new Error('読めない版の記録: ' + s.v);
+  if (s.v === 2) { addMore(s); s.v = 3; }
+  if (s.v !== 3) throw new Error('読めない版の記録: ' + s.v);
   return s;
 }
 
@@ -175,6 +219,6 @@ function toICS(s) {
   return L.map(fold).join('\r\n') + '\r\n';
 }
 
-const api = { addDays, addMonths, diffDays, weekday, jp, dueDate, initial, migrate, schedule, shifts, dateWarnings, currentStage, toICS };
+const api = { addDays, addMonths, diffDays, weekday, jp, dueDate, base, initial, migrate, schedule, shifts, dateWarnings, currentStage, toICS };
 if (typeof module !== 'undefined') module.exports = api; else root.L = api;
 })(this);
